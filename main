@@ -1,21 +1,3 @@
-Salvatore
-cvqm
-Disponível
-
-Este é o começo do canal #lag-script. 
-Salvatore
-
- — 07:50
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
-local Lighting = game:GetService("Lighting")
-local UserInputService = game:GetService("UserInputService")
-local SoundService = game:GetService("SoundService")
-Expandir
-message.txt
-22 KB
-﻿
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -25,28 +7,66 @@ local SoundService = game:GetService("SoundService")
 
 local player = Players.LocalPlayer
 local lagLevel = 0 
-local maxLevel = 20
+local maxLevel = 10
 local positionHistory = {} 
 
 -- ESTADOS DO SISTEMA
 local isRunning = true 
 local isDisconnected = false 
 local isLagSwitchActive = false 
-local uiVisible = true
-local isConfirmOpen = false 
 local isMuted = false 
+local currentMode = "PC" 
 
--- ESTADOS DE BIND (TECLAS)
+-- ESTADOS DE UI
+local uiVisible = true
 local isBindingKey = false 
-local bindTarget = nil -- "lag" ou "ui"
+local bindTarget = nil 
+local isConfirmOpen = false 
+local mobileMenuOpen = false
+local pendingAction = nil 
 
 -- TECLAS PADRÃO
 local toggleUIKey = Enum.KeyCode.K 
 local lagSwitchKey = Enum.KeyCode.F 
 local defaultGravity = 196.2 
 
+-- CORES DO TEMA
+local Theme = {
+	Background = Color3.fromRGB(25, 25, 30), -- Um pouco mais azulado escuro
+	Surface    = Color3.fromRGB(50, 50, 55),
+	Accent     = Color3.fromRGB(170, 0, 255), -- Roxo Neon
+	TextMain   = Color3.fromRGB(255, 255, 255),
+	TextDim    = Color3.fromRGB(220, 220, 220),
+	Border     = Color3.fromRGB(100, 100, 100),
+	Success    = Color3.fromRGB(46, 204, 113),
+	Danger     = Color3.fromRGB(255, 60, 60), -- Vermelho mais vivo
+	Wine       = Color3.fromRGB(120, 0, 40)
+}
+
+-- STATUS DATA
+local statusData = {
+	[0] = {Text="STATUS: EXCELLENT", C1=Color3.fromRGB(0, 255, 120), C2=Color3.fromRGB(0, 180, 80)},
+	[1] = {Text="STATUS: STABLE",    C1=Color3.fromRGB(100, 255, 150), C2=Color3.fromRGB(50, 200, 100)},
+	[2] = {Text="STATUS: MODERATE",  C1=Color3.fromRGB(220, 255, 80), C2=Color3.fromRGB(180, 220, 40)},
+	[3] = {Text="STATUS: UNSTABLE",  C1=Color3.fromRGB(255, 230, 50), C2=Color3.fromRGB(220, 180, 0)},
+	[4] = {Text="STATUS: HIGH PING", C1=Color3.fromRGB(255, 180, 0), C2=Color3.fromRGB(200, 100, 0)},
+	[5] = {Text="STATUS: LAGGY",     C1=Color3.fromRGB(255, 140, 0), C2=Color3.fromRGB(200, 80, 0)},
+	[6] = {Text="PACKET LOSS",       C1=Color3.fromRGB(255, 100, 0), C2=Color3.fromRGB(180, 50, 0)},
+	[7] = {Text="SEVERE LAG",        C1=Color3.fromRGB(255, 80, 80), C2=Color3.fromRGB(200, 0, 0)},
+	[8] = {Text="NET FAILURE",       C1=Color3.fromRGB(255, 0, 0), C2=Color3.fromRGB(150, 0, 0)},
+	[9] = {Text="CRITICAL ERROR",    C1=Color3.fromRGB(180, 0, 0), C2=Color3.fromRGB(80, 0, 0)},
+	[10]= {Text="DISCONNECTED",      C1=Color3.fromRGB(100, 0, 0), C2=Color3.fromRGB(0, 0, 0)}
+}
+
+-- REFERÊNCIAS UI
+local screenGui, pcFrame, mobileHandle, mobileMenu, creditsLabel
+local levelDisplayPC, levelDisplayMobile, statusGradient
+local bindButtonLag, bindButtonUI, muteBtn
+local confirmOverlay, confirmBox, confirmTitle, confirmDesc, boxScale
+local blur
+
 -- =================================================================
--- 1. SETUP DE SONS (LEGACY STABLE + BYE BYE)
+-- 1. SETUP DE SONS
 -- =================================================================
 
 local function createSound(id, vol, pitch)
@@ -55,88 +75,158 @@ local function createSound(id, vol, pitch)
 	s.Volume = vol
 	s.Pitch = pitch or 1
 	s.Name = "SFX_" .. id
-	s.Parent = player:WaitForChild("PlayerGui") -- Sons ficam no PlayerGui base para persistir
 	return s
 end
 
-local sfxClick  = createSound("12221967", 0.5, 1)    
+local sfxClick  = createSound("12221967", 0.5, 1)     
 local sfxOpen   = createSound("903640668", 0.7, 1.1) 
 local sfxClose  = createSound("903640626", 0.7, 1.0) 
 local sfxError  = createSound("130768393", 0.5, 0.8) 
-local sfxSwitch = createSound("12221984", 1.0, 1)    
+local sfxSwitch = createSound("12221984", 1.0, 1)     
 local sfxBye    = createSound("154157386", 1.0, 1) 
 
 local function playSound(soundObj)
-	if not isMuted and soundObj and soundObj.Parent then
-		soundObj:Play()
-	end
+	if not isMuted and soundObj then soundObj:Play() end
 end
 
 -- =================================================================
--- 2. UI SETUP
+-- 2. RESET DE FÍSICA (CRÍTICO PARA NÃO FICAR PRESO)
 -- =================================================================
 
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "SalvatoreNetTool_FinalReadable"
+local function forceResetPhysics()
+	local char = player.Character
+	if char then
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		local hum = char:FindFirstChild("Humanoid")
+		if hrp then hrp.Anchored = false end -- SOLTA IMEDIATAMENTE
+		if hum then 
+			hum.WalkSpeed = 16 
+			hum.JumpPower = 50 
+		end
+	end
+	workspace.Gravity = defaultGravity
+end
+
+local function fullScriptDestroy()
+	isRunning = false
+	playSound(sfxBye)
+	if screenGui then screenGui.Enabled = false end
+	if blur then blur.Size = 0 end
+	forceResetPhysics() -- Garante que solta ao fechar
+	task.wait(1.5)
+	if screenGui then screenGui:Destroy() end
+	if blur then blur:Destroy() end
+	script:Destroy()
+end
+
+-- =================================================================
+-- 3. UI SETUP BASE
+-- =================================================================
+
+screenGui = Instance.new("ScreenGui")
+screenGui.Name = "SalvatoreNetTool_V46_MobileBig"
 screenGui.Parent = player:WaitForChild("PlayerGui")
-screenGui.ResetOnSpawn = false -- Garante que a GUI não resete ao morrer
+screenGui.ResetOnSpawn = false 
 screenGui.IgnoreGuiInset = true 
+screenGui.DisplayOrder = 100 
 
--- Mover sons para dentro da ScreenGui para garantir que sejam destruidos juntos no final
-for _, child in pairs(player.PlayerGui:GetChildren()) do
-	if child:IsA("Sound") and string.sub(child.Name, 1, 4) == "SFX_" then
-		child.Parent = screenGui
-	end
-end
+sfxClick.Parent = screenGui; sfxOpen.Parent = screenGui; sfxClose.Parent = screenGui
+sfxError.Parent = screenGui; sfxSwitch.Parent = screenGui; sfxBye.Parent = screenGui
 
-
--- >>> BLUR EFFECT <<<
-local blur = Instance.new("BlurEffect")
+blur = Instance.new("BlurEffect")
 blur.Size = 0
 blur.Parent = Lighting
 
--- >>> CONFIRMATION MODAL <<<
-local confirmOverlay = Instance.new("Frame")
+creditsLabel = Instance.new("TextLabel")
+creditsLabel.Name = "Credits"
+creditsLabel.Size = UDim2.new(1, 0, 0, 50)
+creditsLabel.Position = UDim2.new(0, 0, 0, 10) 
+creditsLabel.BackgroundTransparency = 1
+creditsLabel.Text = "Script by Salvatore | Discord: @cvqm | Roblox: @missyk"
+creditsLabel.Font = Enum.Font.GothamBlack
+creditsLabel.TextSize = 26
+creditsLabel.TextStrokeTransparency = 0.5
+creditsLabel.TextTransparency = 0 
+creditsLabel.ZIndex = 100
+creditsLabel.Parent = screenGui
+
+-- FRAMES DE AVISO
+local disconnectFrame = Instance.new("Frame")
+disconnectFrame.Name = "DisconnectFrame"
+disconnectFrame.Size = UDim2.new(1, 0, 1, 0)
+disconnectFrame.BackgroundColor3 = Color3.new(0,0,0)
+disconnectFrame.BackgroundTransparency = 1 
+disconnectFrame.Visible = false
+disconnectFrame.ZIndex = 200
+disconnectFrame.Parent = screenGui
+
+local msgBox = Instance.new("Frame")
+msgBox.Size = UDim2.new(0, 520, 0, 160) 
+msgBox.Position = UDim2.new(0.5, -260, 0.5, -80)
+msgBox.BackgroundColor3 = Theme.Background
+msgBox.BorderSizePixel = 0
+msgBox.Parent = disconnectFrame
+Instance.new("UICorner", msgBox).CornerRadius = UDim.new(0, 12)
+Instance.new("UIStroke", msgBox).Color = Theme.Border; Instance.new("UIStroke", msgBox).Thickness = 2
+
+local msgTitle = Instance.new("TextLabel")
+msgTitle.Text = "Connection Lost"
+msgTitle.Font = Enum.Font.GothamBold
+msgTitle.TextSize = 24
+msgTitle.TextColor3 = Theme.TextMain
+msgTitle.Size = UDim2.new(1,0,0,50)
+msgTitle.BackgroundTransparency = 1
+msgTitle.Parent = msgBox
+
+local msgDesc = Instance.new("TextLabel")
+msgDesc.Text = "Please check your internet connection and try again.\n(Error Code: 277)"
+msgDesc.Font = Enum.Font.Gotham
+msgDesc.TextSize = 16
+msgDesc.TextColor3 = Theme.TextDim
+msgDesc.Size = UDim2.new(0.9,0,0.6,0) 
+msgDesc.Position = UDim2.new(0.05,0,0.3,0)
+msgDesc.BackgroundTransparency = 1
+msgDesc.TextWrapped = true
+msgDesc.Parent = msgBox
+
+confirmOverlay = Instance.new("Frame")
 confirmOverlay.Name = "ConfirmOverlay"
 confirmOverlay.Size = UDim2.new(1, 0, 1, 0)
 confirmOverlay.BackgroundColor3 = Color3.new(0,0,0)
 confirmOverlay.BackgroundTransparency = 1 
 confirmOverlay.Visible = false
-confirmOverlay.ZIndex = 20
+confirmOverlay.ZIndex = 250
 confirmOverlay.Parent = screenGui
 
-local confirmBox = Instance.new("Frame")
-confirmBox.Size = UDim2.new(0, 320, 0, 160)
-confirmBox.Position = UDim2.new(0.5, -160, 0.5, -80)
-confirmBox.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+confirmBox = Instance.new("CanvasGroup")
+confirmBox.Size = UDim2.new(0, 340, 0, 170)
+confirmBox.Position = UDim2.new(0.5, -170, 0.5, -85)
+confirmBox.BackgroundColor3 = Theme.Surface
 confirmBox.BorderSizePixel = 0
+confirmBox.GroupTransparency = 1 
 confirmBox.Parent = confirmOverlay
+
 Instance.new("UICorner", confirmBox).CornerRadius = UDim.new(0, 12)
+Instance.new("UIStroke", confirmBox).Color = Theme.Accent; Instance.new("UIStroke", confirmBox).Thickness = 2 
 
-local confirmStroke = Instance.new("UIStroke")
-confirmStroke.Color = Color3.fromRGB(80, 80, 80)
-confirmStroke.Thickness = 1.5
-confirmStroke.Parent = confirmBox
-
-local boxScale = Instance.new("UIScale")
-boxScale.Scale = 0 
+boxScale = Instance.new("UIScale")
+boxScale.Scale = 0.8 
 boxScale.Parent = confirmBox
 
 local confirmTitle = Instance.new("TextLabel")
-confirmTitle.Text = "Close Script?" 
+confirmTitle.Text = "SYSTEM ALERT" 
 confirmTitle.Font = Enum.Font.GothamBlack
 confirmTitle.TextSize = 22
-confirmTitle.TextColor3 = Color3.new(1,1,1) -- Branco Puro
+confirmTitle.TextColor3 = Theme.Accent
 confirmTitle.Size = UDim2.new(1,0,0,50)
 confirmTitle.BackgroundTransparency = 1
 confirmTitle.Parent = confirmBox
 
 local confirmDesc = Instance.new("TextLabel")
-confirmDesc.Text = "This action will restore physics, reset your connection and destroy this interface."
-confirmDesc.Font = Enum.Font.GothamBold -- Mudado para Bold para melhor leitura
-confirmDesc.TextSize = 15
--- MUDANÇA AQUI: Cor alterada de cinza para BRANCO PURO para máxima legibilidade
-confirmDesc.TextColor3 = Color3.new(1,1,1) 
+confirmDesc.Text = "Description here."
+confirmDesc.Font = Enum.Font.GothamBold
+confirmDesc.TextSize = 16
+confirmDesc.TextColor3 = Theme.TextMain
 confirmDesc.Size = UDim2.new(0.85,0,0.3,0)
 confirmDesc.Position = UDim2.new(0.075,0,0.3,0)
 confirmDesc.BackgroundTransparency = 1
@@ -145,387 +235,550 @@ confirmDesc.Parent = confirmBox
 
 local btnYes = Instance.new("TextButton")
 btnYes.Text = "CONFIRM"
-btnYes.Size = UDim2.new(0.42, 0, 0, 40)
-btnYes.Position = UDim2.new(0.05, 0, 0.68, 0)
-btnYes.BackgroundColor3 = Color3.fromRGB(220, 40, 40)
-btnYes.TextColor3 = Color3.new(1,1,1)
-btnYes.Font = Enum.Font.GothamBold
-btnYes.TextSize = 14
+btnYes.Size = UDim2.new(0.42, 0, 0, 45)
+btnYes.Position = UDim2.new(0.05, 0, 0.65, 0)
+btnYes.BackgroundColor3 = Theme.Accent
+btnYes.TextColor3 = Theme.TextMain
+btnYes.Font = Enum.Font.GothamBlack
+btnYes.TextSize = 16
 btnYes.Parent = confirmBox
 Instance.new("UICorner", btnYes).CornerRadius = UDim.new(0, 8)
 
 local btnNo = Instance.new("TextButton")
 btnNo.Text = "CANCEL"
-btnNo.Size = UDim2.new(0.42, 0, 0, 40)
-btnNo.Position = UDim2.new(0.53, 0, 0.68, 0)
-btnNo.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-btnNo.TextColor3 = Color3.new(1,1,1)
-btnNo.Font = Enum.Font.GothamBold
-btnNo.TextSize = 14
+btnNo.Size = UDim2.new(0.42, 0, 0, 45)
+btnNo.Position = UDim2.new(0.53, 0, 0.65, 0)
+btnNo.BackgroundColor3 = Color3.fromRGB(60,60,60)
+btnNo.TextColor3 = Color3.fromRGB(255,255,255)
+btnNo.Font = Enum.Font.GothamBlack
+btnNo.TextSize = 16
 btnNo.Parent = confirmBox
 Instance.new("UICorner", btnNo).CornerRadius = UDim.new(0, 8)
 
-
--- >>> FAKE DISCONNECT SCREEN <<<
-local disconnectFrame = Instance.new("Frame")
-disconnectFrame.Name = "DisconnectFrame"
-disconnectFrame.Size = UDim2.new(1, 0, 1, 0)
-disconnectFrame.BackgroundColor3 = Color3.new(0,0,0)
-disconnectFrame.BackgroundTransparency = 1 
-disconnectFrame.Visible = false
-disconnectFrame.ZIndex = 10
-disconnectFrame.Parent = screenGui
-
-local msgBox = Instance.new("Frame")
-msgBox.Size = UDim2.new(0, 520, 0, 160) 
-msgBox.Position = UDim2.new(0.5, -260, 0.5, -80)
-msgBox.BackgroundColor3 = Color3.fromRGB(40, 40, 40) 
-msgBox.BorderSizePixel = 0
-msgBox.Parent = disconnectFrame
-Instance.new("UICorner", msgBox).CornerRadius = UDim.new(0, 8)
-
-local msgStroke = Instance.new("UIStroke")
-msgStroke.Color = Color3.fromRGB(100, 100, 100) 
-msgStroke.Thickness = 2
-msgStroke.Parent = msgBox
-
-local msgTitle = Instance.new("TextLabel")
-msgTitle.Text = "Disconnected"
-msgTitle.Font = Enum.Font.GothamBold
-msgTitle.TextSize = 24
-msgTitle.TextColor3 = Color3.new(1,1,1)
-msgTitle.Size = UDim2.new(1,0,0,50)
-msgTitle.BackgroundTransparency = 1
-msgTitle.Parent = msgBox
-
-local msgDesc = Instance.new("TextLabel")
-msgDesc.Text = "Please check your internet connection and try again.\n(Error Code: 277)"
-msgDesc.Font = Enum.Font.Gotham
-msgDesc.TextSize = 18
-msgDesc.TextColor3 = Color3.fromRGB(200,200,200)
-msgDesc.Size = UDim2.new(0.9,0,0.6,0) 
-msgDesc.Position = UDim2.new(0.05,0,0.3,0)
-msgDesc.BackgroundTransparency = 1
-msgDesc.TextWrapped = true
-msgDesc.Parent = msgBox
-
--- >>> RGB CREDITS <<<
-local creditsLabel = Instance.new("TextLabel")
-creditsLabel.Name = "Credits"
-creditsLabel.Size = UDim2.new(1, 0, 0, 40)
-creditsLabel.Position = UDim2.new(0, 0, 0, 0) 
-creditsLabel.BackgroundTransparency = 1
-creditsLabel.Text = "Script by Salvatore | Discord: cvqm | Roblox: @missyk"
-creditsLabel.Font = Enum.Font.GothamBlack
-creditsLabel.TextSize = 22
-creditsLabel.TextStrokeTransparency = 0.6 
-creditsLabel.ZIndex = 5
-creditsLabel.Parent = screenGui
-
--- >>> MAIN CONTROL PANEL <<<
-local frame = Instance.new("Frame")
-frame.Name = "MainFrame"
-frame.Size = UDim2.new(0, 260, 0, 280) 
-frame.Position = UDim2.new(0, 30, 0.60, 0) 
-frame.BorderSizePixel = 0
-frame.Active = true
-frame.Draggable = true 
-frame.ClipsDescendants = true
-frame.Parent = screenGui
-
-local uiCorner = Instance.new("UICorner")
-uiCorner.CornerRadius = UDim.new(0, 12)
-uiCorner.Parent = frame
-
-local mainStroke = Instance.new("UIStroke")
-mainStroke.Color = Color3.fromRGB(60, 60, 60)
-mainStroke.Thickness = 1.5
-mainStroke.Parent = frame
-
--- MAIN GRADIENT
-local mainGradient = Instance.new("UIGradient")
-mainGradient.Color = ColorSequence.new{
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 5, 20)),   
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 60, 180))  
-}
-mainGradient.Rotation = 45
-mainGradient.Parent = frame
-
-task.spawn(function()
-	while isRunning do 
-		local rotation = 0
-		while rotation < 360 and isRunning do
-			rotation = rotation + 0.5
-			mainGradient.Rotation = rotation
-			task.wait(0.05)
-		end
-	end
-end)
-
-local title = Instance.new("TextLabel")
-title.Text = "NETWORK EMULATOR" 
-title.Size = UDim2.new(1, 0, 0, 35)
-title.BackgroundTransparency = 1
-title.TextColor3 = Color3.fromRGB(255, 255, 255)
-title.Font = Enum.Font.GothamBlack
-title.TextSize = 18
-title.Parent = frame
-
--- CLOSE BUTTON (X)
-local btnCloseX = Instance.new("TextButton")
-btnCloseX.Text = "X"
-btnCloseX.Size = UDim2.new(0, 30, 0, 30)
-btnCloseX.Position = UDim2.new(1, -30, 0, 0) 
-btnCloseX.BackgroundTransparency = 1
-btnCloseX.TextColor3 = Color3.fromRGB(200, 200, 200)
-btnCloseX.Font = Enum.Font.GothamBlack
-btnCloseX.TextSize = 16
-btnCloseX.Parent = frame
-
-btnCloseX.MouseEnter:Connect(function()
-	btnCloseX.TextColor3 = Color3.fromRGB(255, 50, 50)
-end)
-btnCloseX.MouseLeave:Connect(function()
-	btnCloseX.TextColor3 = Color3.fromRGB(200, 200, 200)
-end)
-
-local levelDisplay = Instance.new("TextLabel")
-levelDisplay.Name = "LevelDisplay"
-levelDisplay.Text = "Ping: 15ms (Stable)"
-levelDisplay.Size = UDim2.new(1, 0, 0, 30)
-levelDisplay.Position = UDim2.new(0, 0, 0, 35)
-levelDisplay.BackgroundTransparency = 1
-levelDisplay.TextColor3 = Color3.fromRGB(0, 255, 100) 
-levelDisplay.Font = Enum.Font.GothamBold
-levelDisplay.TextSize = 16
-levelDisplay.Parent = frame
-
--- BUTTONS
-local function createButton(text, pos, color)
-	local btn = Instance.new("TextButton")
-	btn.Text = text
-	btn.Size = UDim2.new(0, 60, 0, 45)
-	btn.Position = pos
-	btn.BackgroundColor3 = color
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 24
-	btn.Parent = frame
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 8)
-	corner.Parent = btn
-	
-	local s = Instance.new("UIStroke")
-	s.Color = Color3.fromRGB(80, 80, 80)
-	s.Thickness = 1
-	s.Parent = btn
-	
-	btn.MouseEnter:Connect(function()
-		TweenService:Create(btn, TweenInfo.new(0.2), {BackgroundColor3 = Color3.new(1,1,1)}):Play()
-	end)
-	btn.MouseLeave:Connect(function()
-		TweenService:Create(btn, TweenInfo.new(0.2), {BackgroundColor3 = color}):Play()
-	end)
-	
-	return btn
-end
-
-local btnMinus = createButton("-", UDim2.new(0.1, 0, 0.35, 0), Color3.fromRGB(200, 40, 40))
-local btnPlus = createButton("+", UDim2.new(0.9, -60, 0.35, 0), Color3.fromRGB(40, 120, 220))
-
--- TOGGLE INFO (HIDE INTERFACE)
-local toggleContainer = Instance.new("Frame")
-toggleContainer.Size = UDim2.new(0.8, 0, 0, 35)
-toggleContainer.Position = UDim2.new(0.1, 0, 0.55, 0)
-toggleContainer.BackgroundTransparency = 1
-toggleContainer.Parent = frame
-
-local toggleLabel = Instance.new("TextLabel")
-toggleLabel.Size = UDim2.new(0.6, 0, 1, 0)
-toggleLabel.BackgroundTransparency = 1
-toggleLabel.Text = "Hide Interface:" 
-toggleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-toggleLabel.Font = Enum.Font.GothamBold
-toggleLabel.TextXAlignment = Enum.TextXAlignment.Left
-toggleLabel.TextSize = 14
-toggleLabel.Parent = toggleContainer
-
--- BOTÃO BIND TOGGLE
-local toggleBindBtn = Instance.new("TextButton")
-toggleBindBtn.Size = UDim2.new(0.4, 0, 1, 0)
-toggleBindBtn.Position = UDim2.new(0.6, 0, 0, 0)
-toggleBindBtn.BackgroundColor3 = Color3.fromRGB(10, 10, 10) 
-toggleBindBtn.Text = "[ K ]"
-toggleBindBtn.TextColor3 = Color3.fromRGB(255, 255, 255) 
-toggleBindBtn.Font = Enum.Font.GothamBlack
-toggleBindBtn.TextSize = 14
-toggleBindBtn.Parent = toggleContainer
-Instance.new("UICorner", toggleBindBtn).CornerRadius = UDim.new(0, 6)
-local tbStroke = Instance.new("UIStroke")
-tbStroke.Color = Color3.fromRGB(50, 50, 50)
-tbStroke.Thickness = 1
-tbStroke.Parent = toggleBindBtn
-
-toggleBindBtn.MouseButton1Click:Connect(function()
-	isBindingKey = true
-	bindTarget = "ui" 
-	toggleBindBtn.Text = "..."
-	toggleBindBtn.TextColor3 = Color3.fromRGB(255, 220, 0) 
-end)
-
--- LAG SWITCH BINDER
-local switchContainer = Instance.new("Frame")
-switchContainer.Size = UDim2.new(0.8, 0, 0, 35)
-switchContainer.Position = UDim2.new(0.1, 0, 0.70, 0)
-switchContainer.BackgroundTransparency = 1
-switchContainer.Parent = frame
-
-local switchLabel = Instance.new("TextLabel")
-switchLabel.Size = UDim2.new(0.6, 0, 1, 0)
-switchLabel.BackgroundTransparency = 1
-switchLabel.Text = "Lag Switch:" 
-switchLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-switchLabel.Font = Enum.Font.GothamBold
-switchLabel.TextXAlignment = Enum.TextXAlignment.Left
-switchLabel.TextSize = 14
-switchLabel.Parent = switchContainer
-
-local bindButton = Instance.new("TextButton")
-bindButton.Size = UDim2.new(0.4, 0, 1, 0)
-bindButton.Position = UDim2.new(0.6, 0, 0, 0)
-bindButton.BackgroundColor3 = Color3.fromRGB(10, 10, 10) 
-bindButton.Text = "[ F ]"
-bindButton.TextColor3 = Color3.fromRGB(255, 255, 255) 
-bindButton.Font = Enum.Font.GothamBlack
-bindButton.TextSize = 14
-bindButton.Parent = switchContainer
-Instance.new("UICorner", bindButton).CornerRadius = UDim.new(0, 6)
-local bindStroke = Instance.new("UIStroke")
-bindStroke.Color = Color3.fromRGB(50, 50, 50)
-bindStroke.Thickness = 1
-bindStroke.Parent = bindButton
-
-bindButton.MouseButton1Click:Connect(function()
-	isBindingKey = true
-	bindTarget = "lag" 
-	bindButton.Text = "..."
-	bindButton.TextColor3 = Color3.fromRGB(255, 220, 0) 
-end)
-
--- >>> MUTE SOUNDS BUTTON <<<
-local muteContainer = Instance.new("Frame")
-muteContainer.Size = UDim2.new(0.8, 0, 0, 35)
-muteContainer.Position = UDim2.new(0.1, 0, 0.85, 0)
-muteContainer.BackgroundTransparency = 1
-muteContainer.Parent = frame
-
-local muteButton = Instance.new("TextButton")
-muteButton.Size = UDim2.new(1, 0, 1, 0)
-muteButton.BackgroundColor3 = Color3.fromRGB(10, 10, 10) 
-muteButton.Text = "Audio: ON"
-muteButton.TextColor3 = Color3.fromRGB(0, 255, 100) 
-muteButton.Font = Enum.Font.GothamBold
-muteButton.TextSize = 14
-muteButton.Parent = muteContainer
-Instance.new("UICorner", muteButton).CornerRadius = UDim.new(0, 6)
-
-local muteStroke = Instance.new("UIStroke")
-muteStroke.Color = Color3.fromRGB(50, 50, 50)
-muteStroke.Thickness = 1
-muteStroke.Parent = muteButton
-
-muteButton.MouseButton1Click:Connect(function()
-	isMuted = not isMuted 
-	
-	if isMuted then
-		muteButton.Text = "Audio: OFF"
-		muteButton.TextColor3 = Color3.fromRGB(255, 50, 50) 
-	else
-		muteButton.Text = "Audio: ON"
-		muteButton.TextColor3 = Color3.fromRGB(0, 255, 100) 
-		playSound(sfxClick) 
-	end
-end)
-
--- RGB LOOP
-task.spawn(function()
-	local t = 0
-	while isRunning do
-		t = t + 0.002
-		if t > 1 then t = 0 end
-		local rgbColor = Color3.fromHSV(t, 0.8, 1)
-		creditsLabel.TextColor3 = rgbColor
-		if not isBindingKey then 
-			bindButton.TextColor3 = rgbColor 
-			toggleBindBtn.TextColor3 = rgbColor
-		end
-		task.wait(0.01)
-	end
-end)
-
 -- =================================================================
--- 4. LÓGICA DE FECHAR SEM LAG (INSTANT CLEANUP)
+-- 4. LÓGICA DE ANIMAÇÃO
 -- =================================================================
 
-local overlayTweenInfo = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-local boxTweenInfo = TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-local blurTweenInfo = TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local updateVisuals 
+local createMobileInterface 
 
-local function openConfirmMenu()
+local overlayInfo = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local scaleInfo   = TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local fadeInfo    = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+local function triggerConfirmation(title, desc, actionCallback)
+	playSound(sfxClick)
+	confirmTitle.Text = string.upper(title)
+	confirmDesc.Text = desc
+	pendingAction = actionCallback
 	isConfirmOpen = true
 	confirmOverlay.Visible = true
-	TweenService:Create(confirmOverlay, overlayTweenInfo, {BackgroundTransparency = 0.5}):Play()
-	boxScale.Scale = 0
-	TweenService:Create(boxScale, boxTweenInfo, {Scale = 1}):Play()
-	TweenService:Create(blur, blurTweenInfo, {Size = 24}):Play()
+	boxScale.Scale = 0.8 
+	confirmBox.GroupTransparency = 1
+	TweenService:Create(confirmOverlay, overlayInfo, {BackgroundTransparency = 0.5}):Play()
+	TweenService:Create(boxScale, scaleInfo, {Scale = 1}):Play()
+	TweenService:Create(confirmBox, fadeInfo, {GroupTransparency = 0}):Play()
+	TweenService:Create(blur, fadeInfo, {Size = 15}):Play()
 end
 
-local function closeConfirmMenu()
+local function closeConfirmation()
+	playSound(sfxClick)
 	isConfirmOpen = false
-	playSound(sfxClick) 
-	TweenService:Create(boxScale, boxTweenInfo, {Scale = 0}):Play()
-	TweenService:Create(confirmOverlay, overlayTweenInfo, {BackgroundTransparency = 1}):Play()
-	
+	TweenService:Create(boxScale, TweenInfo.new(0.2), {Scale = 0.8}):Play()
+	TweenService:Create(confirmBox, TweenInfo.new(0.2), {GroupTransparency = 1}):Play()
+	TweenService:Create(confirmOverlay, overlayInfo, {BackgroundTransparency = 1}):Play()
 	local targetBlur = 0
-	if isDisconnected then targetBlur = 20 end 
-	TweenService:Create(blur, blurTweenInfo, {Size = targetBlur}):Play()
-	
-	task.wait(0.3)
+	if isDisconnected then targetBlur = 20 end
+	TweenService:Create(blur, fadeInfo, {Size = targetBlur}):Play()
+	task.wait(0.25)
 	confirmOverlay.Visible = false
+	pendingAction = nil
 end
 
--- FUNÇÃO MASTER DE ATUALIZAR VISUAL
-local function updateVisuals(isSilent)
+btnNo.MouseButton1Click:Connect(closeConfirmation)
+btnYes.MouseButton1Click:Connect(function()
+	if pendingAction then
+		isConfirmOpen = false
+		TweenService:Create(boxScale, TweenInfo.new(0.2), {Scale = 0.8}):Play()
+		TweenService:Create(confirmBox, TweenInfo.new(0.2), {GroupTransparency = 1}):Play()
+		TweenService:Create(confirmOverlay, TweenInfo.new(0.2), {BackgroundTransparency = 1}):Play()
+		task.wait(0.2)
+		confirmOverlay.Visible = false
+		pendingAction()
+	end
+end)
+
+-- =================================================================
+-- 5. CONSTRUTOR PC
+-- =================================================================
+
+local function createPCInterface()
+	currentMode = "PC"
+	if mobileHandle then mobileHandle:Destroy() end
+	if mobileMenu then mobileMenu:Destroy() end
+	
+	pcFrame = Instance.new("Frame")
+	pcFrame.Name = "MainFramePC"
+	pcFrame.Size = UDim2.new(0, 280, 0, 380) 
+	pcFrame.Position = UDim2.new(0, 30, 0.50, 0) 
+	pcFrame.BorderSizePixel = 0
+	pcFrame.BackgroundColor3 = Color3.fromRGB(20,20,20) 
+	pcFrame.Active = true
+	pcFrame.Draggable = true 
+	pcFrame.Parent = screenGui
+
+	Instance.new("UICorner", pcFrame).CornerRadius = UDim.new(0, 10)
+	
+	local bgGradient = Instance.new("UIGradient")
+	bgGradient.Color = ColorSequence.new{
+		ColorSequenceKeypoint.new(0, Theme.Background),
+		ColorSequenceKeypoint.new(1, Color3.new(0, 0, 0)) 
+	}
+	bgGradient.Rotation = 45
+	bgGradient.Parent = pcFrame
+	
+	task.spawn(function()
+		while pcFrame and pcFrame.Parent do
+			bgGradient.Rotation = (bgGradient.Rotation + 0.5) % 360 
+			task.wait(0.05)
+		end
+	end)
+	
+	local mainStroke = Instance.new("UIStroke")
+	mainStroke.Color = Color3.new(1,1,1)
+	mainStroke.Thickness = 2
+	mainStroke.Parent = pcFrame
+	
+	local strokeGradient = Instance.new("UIGradient")
+	strokeGradient.Color = ColorSequence.new{
+		ColorSequenceKeypoint.new(0, Color3.new(0,0,0)),
+		ColorSequenceKeypoint.new(0.5, Theme.Accent), 
+		ColorSequenceKeypoint.new(1, Color3.new(0,0,0))
+	}
+	strokeGradient.Rotation = 0
+	strokeGradient.Parent = mainStroke
+	
+	task.spawn(function()
+		while pcFrame and pcFrame.Parent do
+			strokeGradient.Rotation = (strokeGradient.Rotation + 1.5) % 360
+			task.wait(0.03)
+		end
+	end)
+
+	local title = Instance.new("TextLabel")
+	title.Text = "NETWORK EMULATOR" 
+	title.Size = UDim2.new(1, 0, 0, 50) 
+	title.BackgroundTransparency = 1
+	title.TextColor3 = Theme.TextMain
+	title.Font = Enum.Font.GothamBlack
+	title.TextSize = 18
+	title.Parent = pcFrame
+
+	local btnCloseX = Instance.new("TextButton")
+	btnCloseX.Text = "×"
+	btnCloseX.Size = UDim2.new(0, 30, 0, 30)
+	btnCloseX.Position = UDim2.new(1, -35, 0, 10) 
+	btnCloseX.BackgroundColor3 = Theme.Surface
+	btnCloseX.TextColor3 = Theme.TextDim
+	btnCloseX.Font = Enum.Font.GothamMedium
+	btnCloseX.TextSize = 22
+	btnCloseX.Parent = pcFrame
+	Instance.new("UICorner", btnCloseX).CornerRadius = UDim.new(0, 6)
+	
+	levelDisplayPC = Instance.new("TextLabel")
+	levelDisplayPC.Text = "STATUS: EXCELLENT"
+	levelDisplayPC.Size = UDim2.new(1, 0, 0, 35)
+	levelDisplayPC.Position = UDim2.new(0, 0, 0.13, 0) 
+	levelDisplayPC.BackgroundTransparency = 1
+	levelDisplayPC.TextColor3 = Color3.new(1,1,1)
+	levelDisplayPC.Font = Enum.Font.GothamBlack 
+	levelDisplayPC.TextSize = 17
+	levelDisplayPC.Parent = pcFrame
+	
+	statusGradient = Instance.new("UIGradient")
+	statusGradient.Color = ColorSequence.new{ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 255, 100)), ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 150, 50))}
+	statusGradient.Rotation = 90
+	statusGradient.Parent = levelDisplayPC
+	task.spawn(function() while levelDisplayPC and levelDisplayPC.Parent do statusGradient.Rotation = (statusGradient.Rotation + 2) % 360; task.wait(0.03) end end)
+
+	local btnMinus = Instance.new("TextButton")
+	btnMinus.Text = "-"
+	btnMinus.Size = UDim2.new(0, 60, 0, 45)
+	btnMinus.Position = UDim2.new(0.1, 0, 0.26, 0)
+	btnMinus.BackgroundColor3 = Theme.Surface
+	btnMinus.TextColor3 = Theme.TextMain
+	btnMinus.Font = Enum.Font.GothamMedium
+	btnMinus.TextSize = 28 
+	btnMinus.Parent = pcFrame
+	Instance.new("UICorner", btnMinus).CornerRadius = UDim.new(0, 8)
+	Instance.new("UIStroke", btnMinus).Color = Theme.Border; Instance.new("UIStroke", btnMinus).Thickness = 1
+	
+	local btnPlus = Instance.new("TextButton")
+	btnPlus.Text = "+"
+	btnPlus.Size = UDim2.new(0, 60, 0, 45)
+	btnPlus.Position = UDim2.new(0.9, -60, 0.26, 0)
+	btnPlus.BackgroundColor3 = Theme.Surface
+	btnPlus.TextColor3 = Theme.TextMain
+	btnPlus.Font = Enum.Font.GothamMedium
+	btnPlus.TextSize = 28 
+	btnPlus.Parent = pcFrame
+	Instance.new("UICorner", btnPlus).CornerRadius = UDim.new(0, 8)
+	Instance.new("UIStroke", btnPlus).Color = Theme.Border; Instance.new("UIStroke", btnPlus).Thickness = 1
+
+	local function createRow(yPos, labelText, bindText)
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(0.85, 0, 0, 30)
+		row.Position = UDim2.new(0.075, 0, yPos, 0)
+		row.BackgroundTransparency = 1
+		row.Parent = pcFrame
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(0.6,0,1,0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = labelText
+		lbl.TextColor3 = Theme.TextDim
+		lbl.Font = Enum.Font.GothamBold
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextSize = 14
+		lbl.Parent = row
+		local btn = Instance.new("TextButton")
+		btn.Size = UDim2.new(0.3,0,1,0)
+		btn.Position = UDim2.new(0.7,0,0,0)
+		btn.BackgroundColor3 = Theme.Surface
+		btn.Text = bindText
+		btn.TextColor3 = Theme.TextMain 
+		btn.Font = Enum.Font.GothamBold
+		btn.TextSize = 14
+		btn.Parent = row
+		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+		return btn
+	end
+
+	bindButtonUI  = createRow(0.45, "Hide Interface", "[ K ]")
+	bindButtonLag = createRow(0.56, "Lag Switch", "[ F ]")
+
+	muteBtn = Instance.new("TextButton")
+	muteBtn.Size = UDim2.new(0.85, 0, 0, 35)
+	muteBtn.Position = UDim2.new(0.075, 0, 0.69, 0)
+	muteBtn.BackgroundColor3 = Theme.Accent
+	muteBtn.Text = "🔈 Audio: ON"
+	muteBtn.TextColor3 = Theme.TextMain
+	muteBtn.Font = Enum.Font.GothamBold
+	muteBtn.TextSize = 14
+	muteBtn.Parent = pcFrame
+	Instance.new("UICorner", muteBtn).CornerRadius = UDim.new(0, 6)
+
+	-- LOAD MOBILE BUTTON
+	local btnMobile = Instance.new("TextButton")
+	btnMobile.Name = "LoadMobileBtn"
+	btnMobile.Text = "LOAD MOBILE MODE"
+	btnMobile.Size = UDim2.new(0.85, 0, 0, 45) 
+	btnMobile.Position = UDim2.new(0.075, 0, 0.84, 0)
+	btnMobile.BackgroundColor3 = Color3.fromRGB(10, 10, 15)
+	btnMobile.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btnMobile.Font = Enum.Font.GothamBold
+	btnMobile.TextSize = 16
+	btnMobile.Parent = pcFrame
+	Instance.new("UICorner", btnMobile).CornerRadius = UDim.new(0, 10)
+	
+	local mobStroke = Instance.new("UIStroke")
+	mobStroke.Color = Color3.new(1,1,1)
+	mobStroke.Thickness = 3
+	mobStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	mobStroke.Parent = btnMobile
+	
+	local mobGradient = Instance.new("UIGradient")
+	mobGradient.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 0, 0)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(170, 0, 255)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 0, 0))
+	})
+	mobGradient.Rotation = 0
+	mobGradient.Parent = mobStroke
+	
+	task.spawn(function()
+		while btnMobile and btnMobile.Parent do
+			mobGradient.Rotation = (mobGradient.Rotation + 2) % 360
+			task.wait(0.02)
+		end
+	end)
+	
+	-- EVENTOS
+	btnMinus.MouseButton1Click:Connect(function() 
+		if lagLevel > 0 then 
+			lagLevel -= 1 
+			forceResetPhysics() -- GARANTE QUE NÃO TRAVA AO TROCAR
+			updateVisuals(false) 
+		end 
+	end)
+	btnPlus.MouseButton1Click:Connect(function() 
+		if lagLevel < maxLevel then 
+			lagLevel += 1 
+			forceResetPhysics() 
+			updateVisuals(false) 
+		end 
+	end)
+	
+	btnCloseX.MouseButton1Click:Connect(function() triggerConfirmation("Close Tool", "Disable emulator?", fullScriptDestroy) end)
+	
+	bindButtonUI.MouseButton1Click:Connect(function() isBindingKey = true; bindTarget = "ui"; bindButtonUI.Text = "..."; bindButtonUI.TextColor3 = Theme.Accent end)
+	bindButtonLag.MouseButton1Click:Connect(function() isBindingKey = true; bindTarget = "lag"; bindButtonLag.Text = "..."; bindButtonLag.TextColor3 = Theme.Accent end)
+	
+	muteBtn.MouseButton1Click:Connect(function()
+		isMuted = not isMuted
+		if isMuted then muteBtn.Text = "Audio: OFF"; muteBtn.BackgroundColor3 = Theme.Surface; muteBtn.TextColor3 = Theme.TextDim
+		else muteBtn.Text = "🔈 Audio: ON"; muteBtn.BackgroundColor3 = Theme.Accent; muteBtn.TextColor3 = Theme.TextMain; playSound(sfxClick) end
+	end)
+	
+	btnMobile.MouseButton1Click:Connect(function() triggerConfirmation("Switch Mode", "Load mobile button?", function() playSound(sfxClick); createMobileInterface() end) end)
+	
+	updateVisuals(true)
+end
+
+-- >>> CONSTRUTOR MOBILE (AUMENTADO E CORRIGIDO) <<<
+function createMobileInterface()
+	currentMode = "MOBILE"
+	if pcFrame then pcFrame:Destroy() end
+	
+	mobileHandle = Instance.new("Frame")
+	mobileHandle.Name = "MobileHandle"
+	mobileHandle.Size = UDim2.new(0, 70, 0, 70) -- AUMENTADO
+	mobileHandle.Position = UDim2.new(0.8, 0, 0.6, 0)
+	mobileHandle.BackgroundColor3 = Theme.Background
+	mobileHandle.Active = true 
+	mobileHandle.ZIndex = 50 
+	mobileHandle.Parent = screenGui
+	
+	Instance.new("UICorner", mobileHandle).CornerRadius = UDim.new(0, 20)
+	Instance.new("UIStroke", mobileHandle).Color = Theme.Accent; Instance.new("UIStroke", mobileHandle).Thickness = 3
+	
+	local handleIcon = Instance.new("ImageLabel")
+	handleIcon.Size = UDim2.new(0.6,0,0.6,0)
+	handleIcon.Position = UDim2.new(0.2,0,0.2,0)
+	handleIcon.BackgroundTransparency = 1
+	handleIcon.Image = "rbxassetid://7072720636" 
+	handleIcon.ImageColor3 = Theme.Accent
+	handleIcon.ZIndex = 51
+	handleIcon.Parent = mobileHandle
+	
+	mobileMenu = Instance.new("Frame")
+	mobileMenu.Name = "MobileMenuFrame"
+	mobileMenu.Size = UDim2.new(0, 300, 0, 250) -- AUMENTADO DRASTICAMENTE
+	mobileMenu.Position = UDim2.new(0.8, -310, 0.6, 0) 
+	mobileMenu.BackgroundColor3 = Theme.Background
+	mobileMenu.Visible = false 
+	mobileMenu.Parent = screenGui 
+	mobileMenu.Active = true 
+	mobileMenu.ZIndex = 60 
+	
+	Instance.new("UICorner", mobileMenu).CornerRadius = UDim.new(0, 16)
+	Instance.new("UIStroke", mobileMenu).Color = Theme.Border; Instance.new("UIStroke", mobileMenu).Thickness = 2
+	
+	local dragging, dragInput, dragStart, startPos
+	local debounceClick = false
+	
+	mobileHandle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = mobileHandle.Position
+			
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+					if (input.Position - dragStart).Magnitude < 10 then
+						if not debounceClick then
+							debounceClick = true
+							mobileMenuOpen = not mobileMenuOpen
+							mobileMenu.Visible = mobileMenuOpen
+							
+							mobileMenu.Position = UDim2.new(
+								mobileHandle.Position.X.Scale, 
+								mobileHandle.Position.X.Offset - 310, 
+								mobileHandle.Position.Y.Scale, 
+								mobileHandle.Position.Y.Offset
+							)
+							
+							playSound(sfxClick)
+							task.wait(0.3) 
+							debounceClick = false
+						end
+					end
+				end
+			end)
+		end
+	end)
+	
+	mobileHandle.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+	
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local delta = input.Position - dragStart
+			local newPos = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			mobileHandle.Position = newPos
+			
+			if mobileMenuOpen then
+				mobileMenu.Position = UDim2.new(
+					newPos.X.Scale, 
+					newPos.X.Offset - 310, 
+					newPos.Y.Scale, 
+					newPos.Y.Offset
+				)
+			end
+		end
+	end)
+	
+	-- BOTAO FECHAR GRANDE
+	local mobClose = Instance.new("TextButton")
+	mobClose.Text = "×"
+	mobClose.Size = UDim2.new(0, 60, 0, 60)
+	mobClose.Position = UDim2.new(1, -60, 0, 0)
+	mobClose.BackgroundColor3 = Theme.Danger -- Vermelho
+	mobClose.BackgroundTransparency = 0
+	mobClose.TextColor3 = Color3.new(1,1,1)
+	mobClose.Font = Enum.Font.GothamMedium
+	mobClose.TextSize = 40
+	mobClose.ZIndex = 100 -- Prioridade Absoluta
+	mobClose.Parent = mobileMenu
+	local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0,10); corner.Parent = mobClose
+	
+	levelDisplayMobile = Instance.new("TextLabel")
+	levelDisplayMobile.Text = "Stable"
+	levelDisplayMobile.Size = UDim2.new(1, 0, 0, 50)
+	levelDisplayMobile.BackgroundTransparency = 1
+	levelDisplayMobile.TextColor3 = Theme.TextMain
+	levelDisplayMobile.Font = Enum.Font.GothamBold
+	levelDisplayMobile.TextSize = 24 -- Maior
+	levelDisplayMobile.ZIndex = 61
+	levelDisplayMobile.Parent = mobileMenu
+	
+	local mobMinus = Instance.new("TextButton")
+	mobMinus.Text = "-"
+	mobMinus.Size = UDim2.new(0, 70, 0, 60) -- Maior
+	mobMinus.Position = UDim2.new(0.08, 0, 0.28, 0)
+	mobMinus.BackgroundColor3 = Theme.Surface
+	mobMinus.Font = Enum.Font.GothamBold
+	mobMinus.TextSize = 30
+	mobMinus.TextColor3 = Theme.TextMain
+	mobMinus.ZIndex = 61
+	mobMinus.Parent = mobileMenu
+	Instance.new("UICorner", mobMinus).CornerRadius = UDim.new(0, 12)
+	
+	local mobPlus = Instance.new("TextButton")
+	mobPlus.Text = "+"
+	mobPlus.Size = UDim2.new(0, 70, 0, 60) -- Maior
+	mobPlus.Position = UDim2.new(0.92, -70, 0.28, 0)
+	mobPlus.BackgroundColor3 = Theme.Surface
+	mobPlus.Font = Enum.Font.GothamBold
+	mobPlus.TextSize = 30
+	mobPlus.TextColor3 = Theme.TextMain
+	mobPlus.ZIndex = 61
+	mobPlus.Parent = mobileMenu
+	Instance.new("UICorner", mobPlus).CornerRadius = UDim.new(0, 12)
+	
+	local mobLagBtn = Instance.new("TextButton")
+	mobLagBtn.Text = "LAG: OFF"
+	mobLagBtn.Size = UDim2.new(0.84, 0, 0, 60) -- Maior
+	mobLagBtn.Position = UDim2.new(0.08, 0, 0.65, 0)
+	mobLagBtn.BackgroundColor3 = Theme.Surface
+	mobLagBtn.TextColor3 = Theme.TextDim
+	mobLagBtn.Font = Enum.Font.GothamBlack
+	mobLagBtn.TextSize = 20
+	mobLagBtn.ZIndex = 61
+	mobLagBtn.Parent = mobileMenu
+	Instance.new("UICorner", mobLagBtn).CornerRadius = UDim.new(0, 12)
+	
+	-- EVENTOS SEGUROS
+	mobClose.MouseButton1Click:Connect(function() 
+		triggerConfirmation("Close Tool", "Disable emulator?", fullScriptDestroy) 
+	end)
+	
+	mobMinus.Activated:Connect(function() 
+		playSound(sfxClick)
+		if lagLevel > 0 then 
+			lagLevel -= 1 
+			forceResetPhysics() -- RESETA AO MUDAR
+			updateVisuals(true) 
+		end 
+	end)
+	
+	mobPlus.Activated:Connect(function() 
+		playSound(sfxClick)
+		if lagLevel < maxLevel then 
+			lagLevel += 1 
+			forceResetPhysics() -- RESETA AO MUDAR
+			updateVisuals(true) 
+		end 
+	end)
+	
+	mobLagBtn.Activated:Connect(function()
+		isLagSwitchActive = not isLagSwitchActive
+		playSound(sfxSwitch)
+		
+		if isLagSwitchActive then
+			mobLagBtn.Text = "LAG: ON"; mobLagBtn.BackgroundColor3 = Theme.Danger; mobLagBtn.TextColor3 = Theme.TextMain
+		else
+			mobLagBtn.Text = "LAG: OFF"; mobLagBtn.BackgroundColor3 = Theme.Surface; mobLagBtn.TextColor3 = Theme.TextDim
+			forceResetPhysics() -- DESTRAVA IMEDIATAMENTE
+		end
+		updateVisuals(true)
+	end)
+	
+	updateVisuals(true)
+end
+
+-- =================================================================
+-- 5. VISUAIS GLOBAIS & LOOP
+-- =================================================================
+
+function updateVisuals(isSilent)
 	if not isRunning then return end
 	if not isSilent then playSound(sfxClick) end
 	
-	if lagLevel < 19 then
+	if lagLevel < 10 then
 		disconnectFrame.Visible = false
 		if not isConfirmOpen then blur.Size = 0 end
 		isDisconnected = false
 	end
 	
-	if isLagSwitchActive then 
-		levelDisplay.Text = "STATUS: INTERNET CUT"
-		levelDisplay.TextColor3 = Color3.fromRGB(255, 0, 0)
-		return 
-	end 
+	local sData = statusData[lagLevel] or {Text="UNKNOWN", C1=Color3.new(1,1,1), C2=Color3.new(0.5,0.5,0.5)}
+	
+	-- PC Update
+	if currentMode == "PC" and levelDisplayPC then
+		if isLagSwitchActive then 
+			levelDisplayPC.Text = "INTERNET CUT"
+			if statusGradient then
+				statusGradient.Color = ColorSequence.new{
+					ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 50, 50)),
+					ColorSequenceKeypoint.new(1, Color3.fromRGB(200, 0, 0))
+				}
+			end
+		else
+			levelDisplayPC.Text = sData.Text
+			if statusGradient then
+				statusGradient.Color = ColorSequence.new{
+					ColorSequenceKeypoint.new(0, sData.C1),
+					ColorSequenceKeypoint.new(1, sData.C2)
+				}
+			end
+		end
+	end
+	
+	-- Mobile Update
+	if currentMode == "MOBILE" and levelDisplayMobile then
+		if isLagSwitchActive then
+			levelDisplayMobile.Text = "NET CUT"
+			levelDisplayMobile.TextColor3 = Theme.Danger
+		else
+			levelDisplayMobile.Text = "Lvl " .. lagLevel
+			levelDisplayMobile.TextColor3 = sData.C1
+		end
+	end
 
-	if lagLevel == 0 then
-		levelDisplay.TextColor3 = Color3.fromRGB(0, 255, 100) 
-		levelDisplay.Text = "Ping: 15ms (Stable)"
-	elseif lagLevel <= 5 then
-		levelDisplay.TextColor3 = Color3.fromRGB(255, 255, 0) 
-		levelDisplay.Text = "Ping: " .. math.random(80, 150) .. "ms (Lag Spikes)"
-	elseif lagLevel <= 12 then
-		levelDisplay.TextColor3 = Color3.fromRGB(255, 100, 50) 
-		levelDisplay.Text = "Ping: " .. math.random(200, 500) .. "ms (Slow Motion)"
-	elseif lagLevel <= 18 then
-		levelDisplay.TextColor3 = Color3.fromRGB(255, 0, 0) 
-		levelDisplay.Text = "Ping: " .. math.random(900, 5000) .. "ms (FREEZING)"
-	else
-		levelDisplay.TextColor3 = Color3.fromRGB(150, 0, 200) 
-		levelDisplay.Text = "CONNECTION LOST"
+	if lagLevel >= 10 then
 		if not isDisconnected then playSound(sfxError) end
 		isDisconnected = true
 		disconnectFrame.Visible = true
@@ -534,88 +787,37 @@ local function updateVisuals(isSilent)
 	end
 end
 
-btnPlus.MouseButton1Click:Connect(function()
-	if lagLevel < maxLevel then lagLevel += 1 updateVisuals(false) end
-end)
-
-btnMinus.MouseButton1Click:Connect(function()
-	if lagLevel > 0 then lagLevel -= 1 updateVisuals(false) end
-end)
-
--- EVENTOS DE FECHAR
-btnCloseX.MouseButton1Click:Connect(function()
-	playSound(sfxClick) 
-	openConfirmMenu() 
-end)
-
-btnNo.MouseButton1Click:Connect(closeConfirmMenu)
-
--- >>> O GRANDE FINAL: BOTÃO CONFIRM (ZERO LAG) <<<
-btnYes.MouseButton1Click:Connect(function()
-	-- 1. Para tudo
-	isRunning = false 
-	
-	-- 2. Toca o som de Tchau
-	playSound(sfxBye)
-	
-	-- 3. SOME COM A INTERFACE INSTANTANEAMENTE
-	screenGui.Enabled = false 
-	blur.Size = 0
-	
-	-- 4. Restaura Física (Imediatamente)
-	local char = player.Character
-	if char and char:FindFirstChild("Humanoid") and char:FindFirstChild("HumanoidRootPart") then
-		char.HumanoidRootPart.Anchored = false
-		char.Humanoid.WalkSpeed = 16
-		char.Humanoid.JumpPower = 50
-	end
-	workspace.Gravity = defaultGravity
-	
-	-- 5. Espera o som acabar no "escuro" (sem travar o jogo)
-	task.wait(1.5)
-	
-	-- 6. Limpeza final
-	if screenGui then screenGui:Destroy() end
-	if blur then blur:Destroy() end
-	script:Destroy()
-end)
-
--- TOGGLE INTERFACE
-local openPosFrame = UDim2.new(0, 30, 0.60, 0) 
-local closedPosFrame = UDim2.new(0, 30, 1.2, 0) 
+local toggleTweenInfo = TweenInfo.new(0.6, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local openPosFrame = UDim2.new(0, 30, 0.50, 0) 
+local closedPosFrame = UDim2.new(0, 30, 1.5, 0) 
 local openPosCredits = UDim2.new(0, 0, 0, 0)
 local closedPosCredits = UDim2.new(0, 0, -0.2, 0) 
-local toggleTweenInfo = TweenInfo.new(0.6, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 
 local function toggleUI()
 	uiVisible = not uiVisible
-	
 	if uiVisible then
 		playSound(sfxOpen)
-		TweenService:Create(frame, toggleTweenInfo, {Position = openPosFrame}):Play()
+		if pcFrame then pcFrame.Visible = true; TweenService:Create(pcFrame, toggleTweenInfo, {Position = openPosFrame}):Play() end
 		TweenService:Create(creditsLabel, toggleTweenInfo, {Position = openPosCredits}):Play()
 	else
 		playSound(sfxClose)
-		TweenService:Create(frame, toggleTweenInfo, {Position = closedPosFrame}):Play()
+		if pcFrame then TweenService:Create(pcFrame, toggleTweenInfo, {Position = closedPosFrame}):Play() end
 		TweenService:Create(creditsLabel, toggleTweenInfo, {Position = closedPosCredits}):Play()
 	end
 end
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if not isRunning then return end
+	if not isRunning or currentMode == "MOBILE" then return end 
 
-	-- Lógica de Bind Universal
 	if isBindingKey then
 		if input.UserInputType == Enum.UserInputType.Keyboard then
-			
 			if bindTarget == "ui" then
 				toggleUIKey = input.KeyCode
-				toggleBindBtn.Text = "[ " .. input.KeyCode.Name .. " ]"
+				if bindButtonUI then bindButtonUI.Text = "[ " .. input.KeyCode.Name .. " ]" end
 			elseif bindTarget == "lag" then
 				lagSwitchKey = input.KeyCode
-				bindButton.Text = "[ " .. input.KeyCode.Name .. " ]"
+				if bindButtonLag then bindButtonLag.Text = "[ " .. input.KeyCode.Name .. " ]" end
 			end
-			
 			isBindingKey = false
 			bindTarget = nil
 			playSound(sfxClick)
@@ -623,19 +825,43 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		return 
 	end
 
-	if input.KeyCode == toggleUIKey and not gameProcessed then 
-		toggleUI() 
-	end
-	
-	if input.KeyCode == lagSwitchKey and not gameProcessed then
+	if gameProcessed then return end
+
+	if input.KeyCode == toggleUIKey then toggleUI() end
+	if input.KeyCode == lagSwitchKey then
 		isLagSwitchActive = not isLagSwitchActive
 		playSound(sfxSwitch)
+		if not isLagSwitchActive then forceResetPhysics() end -- DESTRAVA NO PC TBM
 		updateVisuals(true)
 	end
 end)
 
+-- LOOP RGB & PULSE
+task.spawn(function()
+	local t = 0
+	while isRunning do
+		t = t + 0.005
+		if t > 1 then t = 0 end
+		local rgbColor = Color3.fromHSV(t, 0.8, 1)
+		
+		-- Créditos
+		if creditsLabel then creditsLabel.TextColor3 = rgbColor end
+		
+		-- Pulso Roxo/Branco para as Teclas (Restaurado)
+		if currentMode == "PC" and not isBindingKey then
+			local pulse = (math.sin(tick() * 3) + 1) / 2 -- 0 a 1
+			local pulseColor = Theme.Accent:Lerp(Color3.new(1,1,1), pulse)
+			
+			if bindButtonUI then bindButtonUI.TextColor3 = pulseColor end
+			if bindButtonLag then bindButtonLag.TextColor3 = pulseColor end
+		end
+		
+		task.wait(0.01)
+	end
+end)
+
 -- =================================================================
--- 5. LAG PHYSICS LOOP
+-- 6. LAG PHYSICS LOOP (CORRIGIDO STUCK BUG)
 -- =================================================================
 
 task.spawn(function()
@@ -643,9 +869,7 @@ task.spawn(function()
 		local char = player.Character
 		if char and char:FindFirstChild("HumanoidRootPart") then
 			table.insert(positionHistory, 1, char.HumanoidRootPart.CFrame)
-			if #positionHistory > 60 then 
-				table.remove(positionHistory, #positionHistory)
-			end
+			if #positionHistory > 60 then table.remove(positionHistory, #positionHistory) end
 		end
 		task.wait(0.1) 
 	end
@@ -658,44 +882,44 @@ task.spawn(function()
 			local hrp = char.HumanoidRootPart
 			local hum = char.Humanoid
 			
+			-- 1. SWITCH ATIVO OU DISCONNECT: TRAVAMENTO TOTAL
 			if isLagSwitchActive then
-				hrp.Anchored = true
-				hum.WalkSpeed = 0
-				hum.JumpPower = 0
+				hrp.Anchored = true; hum.WalkSpeed = 0; hum.JumpPower = 0
 			elseif isDisconnected then
-				hrp.Anchored = true
-				hum.WalkSpeed = 0
+				hrp.Anchored = true; hum.WalkSpeed = 0
 			else
-				if lagLevel <= 5 then
-					hum.WalkSpeed = 16 
-					hum.JumpPower = 50 
-					workspace.Gravity = defaultGravity
-					if lagLevel == 0 then
-						hrp.Anchored = false
-					else 
-						local chance = lagLevel * 1.5
-						if math.random(1, 100) <= chance then
-							hrp.Anchored = true
-							task.wait(math.random(5, 15)/100) 
-							hrp.Anchored = false
-						end
+				-- 2. SWITCH DESLIGADO: GARANTIA DE LIBERDADE
+				
+				-- Se o boneco estiver ancorado (mas o switch tá off), solta ele AGORA
+				-- Isso impede o bug de ficar preso.
+				if hrp.Anchored then hrp.Anchored = false end 
+
+				if lagLevel == 0 then
+					-- MODO EXCELENTE
+					if workspace.Gravity ~= defaultGravity then workspace.Gravity = defaultGravity end
+					
+				elseif lagLevel == 9 then -- CRITICAL ERROR
+					hum.WalkSpeed = 4 
+					workspace.Gravity = 35 
+					hum.JumpPower = 60
+					
+					-- SÓ ANCORA SE TIVER SORTE NO RANDOM
+					if math.random(1, 100) <= 70 then 
+						hrp.Anchored = true
+						task.wait(math.random(1, 5)/10)
+						-- IMPORTANTE: O Unanchor acontece no inicio do proximo loop
 					end
-				else 
-					local slowFactor = math.clamp((lagLevel - 5) * 1.5, 0, 14)
-					hum.WalkSpeed = 16 - slowFactor
-					workspace.Gravity = math.max(50, defaultGravity - (lagLevel * 8))
-					hum.JumpPower = 50 - (lagLevel * 1)
-					local chance = lagLevel * 1.5 
+
+				else
+					-- NIVEIS 1 a 8
+					local speedPenalty = (lagLevel * 1.5); hum.WalkSpeed = math.max(2, 16 - speedPenalty)
+					local gravPenalty = (lagLevel * 18); workspace.Gravity = math.max(30, defaultGravity - gravPenalty)
+					hum.JumpPower = math.max(30, 50 - (lagLevel * 2))
+					
+					local chance = lagLevel * 3 
 					if math.random(1, 100) <= chance then
 						hrp.Anchored = true
-						task.wait(math.random(1, 3)/10)
-						hrp.Anchored = false
-						if lagLevel > 8 and math.random(1, 3) == 1 then
-							local historyIndex = math.clamp(lagLevel, 2, 10)
-							if positionHistory[historyIndex] then 
-								hrp.CFrame = positionHistory[historyIndex] 
-							end
-						end
+						task.wait(math.random(1, 5)/10)
 					end
 				end
 			end
@@ -703,3 +927,5 @@ task.spawn(function()
 		task.wait(0.05)
 	end
 end)
+
+createPCInterface()
